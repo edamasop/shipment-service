@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"shipment-service/internal/model"
 
 	"github.com/jackc/pgx/v5"
@@ -44,6 +45,40 @@ func (r *ShipmentRepository) Create(ctx context.Context, shipment *model.Shipmen
 		&shipment.CreatedAt,
 		&shipment.UpdatedAt,
 	)
+}
+
+// CreateIfNotExists is the race-safe variant of Create used by the Kafka
+// consumer. ON CONFLICT DO NOTHING does not abort the surrounding transaction
+// (a plain INSERT that violates the unique constraint would, making every
+// following statement fail with SQLSTATE 25P02). If the row already exists the
+// caller can load it and treat the redelivery as a no-op.
+func (r *ShipmentRepository) CreateIfNotExists(ctx context.Context, shipment *model.Shipment) (bool, error) {
+	q := r.querier(ctx)
+
+	err := q.QueryRow(ctx, `
+		INSERT INTO shipments
+		(order_id, customer_id, status, shipped_at, delivered_at)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (order_id) DO NOTHING
+		RETURNING id, created_at, updated_at`,
+		shipment.OrderID,
+		shipment.CustomerID,
+		shipment.Status,
+		shipment.ShippedAt,
+		shipment.DeliveredAt,
+	).Scan(
+		&shipment.ID,
+		&shipment.CreatedAt,
+		&shipment.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	return true, nil
 }
 
 func (r *ShipmentRepository) GetByID(ctx context.Context, id int64) (*model.Shipment, error) {
