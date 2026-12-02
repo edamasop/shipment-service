@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edamasop/messaging/tracing"
 	"github.com/sirupsen/logrus"
 )
 
@@ -48,6 +49,23 @@ func newRequestID() string {
 	}
 
 	return hex.EncodeToString(buf[:])
+}
+
+// withRoutePattern resolves the ServeMux pattern before the request enters the
+// middleware chain. Requests are copied by middleware (WithContext), so the
+// Pattern set by the mux on the innermost copy is otherwise invisible to the
+// access log and the metrics recorder.
+func withRoutePattern(mux *http.ServeMux) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Pattern == "" {
+				_, pattern := mux.Handler(r)
+				r.Pattern = pattern
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // withRecovery keeps one panicking handler from taking the whole process down:
@@ -147,6 +165,13 @@ func withAccessLog(log *logrus.Entry) func(http.Handler) http.Handler {
 				"duration_ms": float64(time.Since(start).Microseconds()) / 1000,
 				"remote_addr": r.RemoteAddr,
 			})
+
+			if traceID := tracing.TraceID(r.Context()); traceID != "" {
+				entry = entry.WithFields(logrus.Fields{
+					"trace_id": traceID,
+					"span_id":  tracing.SpanID(r.Context()),
+				})
+			}
 
 			switch {
 			case isProbePath(r.URL.Path) && status < http.StatusBadRequest:

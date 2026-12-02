@@ -25,6 +25,13 @@ type Config struct {
 	KafkaConsumerTopics []string
 	KafkaGroupID        string
 
+	// OpenTelemetry / Tempo
+	// TracingEndpoint is the OTLP gRPC address; empty disables export.
+	TracingEndpoint string
+
+	// LokiURL is the Loki base URL; empty disables log shipping.
+	LokiURL string
+
 	// PostgreSQL Configuration
 	PostgresDSN string // Full connection string: postgres://user:pass@host:5432/dbname
 }
@@ -125,5 +132,8 @@ func Load() *Config {
 		// PostgreSQL Configuration
 		// Format: host=localhost user=user password=pass dbname=file_db port=5432 sslmode=disable
 		PostgresDSN: getEnv("POSTGRES_DSN", "host=localhost user=postgres password=postgres dbname=file_db port=5432 sslmode=disable"),
+
+		TracingEndpoint: getEnv("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+		LokiURL:         getEnv("LOKI_URL", ""),
 	}
 }
