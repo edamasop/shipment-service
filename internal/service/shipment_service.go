@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/edamasop/events"
+	"github.com/edamasop/messaging/tracing"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sirupsen/logrus"
@@ -45,6 +46,8 @@ func (s *ShipmentService) Create(ctx context.Context, dto *schema.ShipmentCreate
 		return nil, fmt.Errorf("%w: order_id and customer_id must be positive", ErrInvalidArgument)
 	}
 
+	tracing.SetOrderID(ctx, dto.OrderID)
+
 	shipment := &model.Shipment{
 		OrderID:    dto.OrderID,
 		CustomerID: dto.CustomerID,
@@ -70,6 +73,9 @@ func (s *ShipmentService) Create(ctx context.Context, dto *schema.ShipmentCreate
 		return nil, err
 	}
 
+	tracing.SetShipmentID(ctx, shipment.ID)
+	tracing.SetShipmentStatus(ctx, string(shipment.Status))
+
 	s.log.WithFields(logrus.Fields{"shipment_id": shipment.ID, "order_id": shipment.OrderID}).Info("shipment created")
 	return shipmentResponse(shipment), nil
 }
@@ -78,6 +84,8 @@ func (s *ShipmentService) GetByID(ctx context.Context, id int64) (*schema.Shipme
 	if id <= 0 {
 		return nil, fmt.Errorf("%w: shipment id must be positive", ErrInvalidArgument)
 	}
+
+	tracing.SetShipmentID(ctx, id)
 
 	shipment, err := s.shipmentRepository.GetByID(ctx, id)
 	if err != nil {
@@ -92,6 +100,8 @@ func (s *ShipmentService) GetByOrderID(ctx context.Context, orderID int64) (*sch
 		return nil, fmt.Errorf("%w: order id must be positive", ErrInvalidArgument)
 	}
 
+	tracing.SetOrderID(ctx, orderID)
+
 	shipment, err := s.shipmentRepository.GetByOrderID(ctx, orderID)
 	if err != nil {
 		return nil, s.getError(err, "order_id", orderID)
@@ -104,6 +114,8 @@ func (s *ShipmentService) Update(ctx context.Context, id int64, dto *schema.Ship
 	if id <= 0 || dto == nil {
 		return nil, fmt.Errorf("%w: shipment id and request body are required", ErrInvalidArgument)
 	}
+
+	tracing.SetShipmentID(ctx, id)
 
 	var shipment *model.Shipment
 	if err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
@@ -141,13 +153,19 @@ func (s *ShipmentService) Update(ctx context.Context, id int64, dto *schema.Ship
 		return nil, err
 	}
 
+	tracing.SetShipmentStatus(ctx, string(shipment.Status))
+
 	s.log.WithFields(logrus.Fields{"shipment_id": shipment.ID, "status": shipment.Status}).Info("shipment updated")
 	return shipmentResponse(shipment), nil
 }
 
-// StartDelivery is idempotent because Kafka can deliver payment events more
-// than once. Only a pending shipment produces a state change and outbox event.
-func (s *ShipmentService) StartDelivery(ctx context.Context, orderID, customerID int64) error {
+// CreateFromPayment creates the shipment that corresponds to a successful
+// payment. It deliberately leaves the shipment in PENDING: handing the parcel
+// to the carrier is a separate manual step (PATCH .../SHIPPING).
+//
+// The method is idempotent because Kafka can deliver payment events more than
+// once. Only the first delivery creates a row and an outbox event.
+func (s *ShipmentService) CreateFromPayment(ctx context.Context, orderID, customerID int64) error {
 	if orderID <= 0 || customerID <= 0 {
 		return fmt.Errorf(
 			"%w: order_id and customer_id must be positive",
@@ -159,34 +177,44 @@ func (s *ShipmentService) StartDelivery(ctx context.Context, orderID, customerID
 		shipment := &model.Shipment{
 			OrderID:    orderID,
 			CustomerID: customerID,
-			Status:     model.ShipmentStatusShipping,
+			Status:     model.ShipmentStatusPending,
 		}
 
-		shipment.ShippedAt = new(s.now().UTC())
-
-		if err := s.shipmentRepository.Create(txCtx, shipment); err != nil {
-			if isUniqueViolation(err) {
-				existing, err := s.shipmentRepository.GetByOrderID(txCtx, orderID)
-				if err != nil {
-					return s.getError(err, "order_id", orderID)
-				}
-
-				if existing.CustomerID != customerID {
-					return fmt.Errorf(
-						"%w: payment customer does not match shipment customer",
-						ErrInvalidArgument,
-					)
-				}
-
-				return nil
-			}
-
+		created, err := s.shipmentRepository.CreateIfNotExists(txCtx, shipment)
+		if err != nil {
 			s.log.WithError(err).
 				WithField("order_id", orderID).
 				Error("failed to create shipment")
 
 			return fmt.Errorf("create shipment: %w", err)
 		}
+
+		if !created {
+			// A redelivered payment.successful found the shipment created by
+			// the first delivery. Read it inside the same transaction (which is
+			// still healthy, because ON CONFLICT DO NOTHING is not an error)
+			// and acknowledge the duplicate without emitting another event.
+			existing, err := s.shipmentRepository.GetByOrderID(txCtx, orderID)
+			if err != nil {
+				return s.getError(err, "order_id", orderID)
+			}
+
+			if existing.CustomerID != customerID {
+				return fmt.Errorf(
+					"%w: payment customer does not match shipment customer",
+					ErrInvalidArgument,
+				)
+			}
+
+			s.log.WithFields(logrus.Fields{
+				"shipment_id": existing.ID,
+				"order_id":    orderID,
+			}).Info("shipment already exists for payment; duplicate event ignored")
+
+			return nil
+		}
+
+		tracing.SetShipmentID(txCtx, shipment.ID)
 
 		if err := s.createOutboxEvent(
 			txCtx,
@@ -203,7 +231,8 @@ func (s *ShipmentService) StartDelivery(ctx context.Context, orderID, customerID
 		s.log.WithFields(logrus.Fields{
 			"shipment_id": shipment.ID,
 			"order_id":    orderID,
-		}).Info("delivery started")
+			"status":      shipment.Status,
+		}).Info("shipment created from payment; awaiting carrier handover")
 
 		return nil
 	})
@@ -258,10 +287,11 @@ func (s *ShipmentService) createOutboxEvent(ctx context.Context, shipment *model
 	}
 
 	if err := s.outboxRepository.Create(ctx, &model.OutboxEvent{
-		OrderID:    shipment.OrderID,
-		CustomerID: shipment.CustomerID,
-		EventType:  string(eventType),
-		Payload:    payload,
+		OrderID:     shipment.OrderID,
+		CustomerID:  shipment.CustomerID,
+		EventType:   string(eventType),
+		Payload:     payload,
+		TraceParent: tracing.TraceParent(ctx),
 	}); err != nil {
 		return fmt.Errorf("create shipment outbox event: %w", err)
 	}

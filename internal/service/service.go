@@ -14,7 +14,7 @@ type Shipment interface {
 	GetByID(ctx context.Context, id int64) (*schema.ShipmentResponse, error)
 	GetByOrderID(ctx context.Context, orderID int64) (*schema.ShipmentResponse, error)
 	Update(ctx context.Context, id int64, dto *schema.ShipmentUpdate) (*schema.ShipmentResponse, error)
-	StartDelivery(ctx context.Context, orderID, customerID int64) error
+	CreateFromPayment(ctx context.Context, orderID, customerID int64) error
 	Delete(ctx context.Context, id int64) error
 }
 

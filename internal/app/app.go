@@ -17,6 +17,8 @@ import (
 
 	"github.com/edamasop/events"
 	"github.com/edamasop/messaging"
+	lokilog "github.com/edamasop/messaging/logging"
+	"github.com/edamasop/messaging/tracing"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sirupsen/logrus"
 )
@@ -42,7 +44,44 @@ func Run() {
 	entry := logrus.NewEntry(log)
 	startedAt := time.Now()
 
-	dbPool, err := pgxpool.New(ctx, cfg.PostgresDSN)
+	// Logs go to stdout as before; the hook adds a best-effort copy to Loki so
+	// one request can be followed across services and linked from Tempo.
+	if cfg.LokiURL != "" {
+		lokiHook := lokilog.NewLokiHook(cfg.LokiURL, "shipment-service")
+		log.AddHook(lokiHook)
+		defer lokiHook.Close()
+		log.WithField("url", cfg.LokiURL).Info("loki log shipping enabled")
+	}
+
+	// Tracing is best-effort: an unreachable Tempo must not keep the service
+	// from starting, so initialization errors are logged and ignored.
+	shutdownTracing, traceErr := tracing.Init(ctx, tracing.Config{
+		ServiceName: "shipment-service",
+		Endpoint:    cfg.TracingEndpoint,
+		Environment: cfg.Environment,
+	})
+	if traceErr != nil {
+		log.WithError(traceErr).Warn("tracing initialization failed; continuing without traces")
+	} else {
+		defer func() {
+			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer shutdownCancel()
+			if err := shutdownTracing(shutdownCtx); err != nil {
+				log.WithError(err).Warn("tracer shutdown failed")
+			}
+		}()
+		if cfg.TracingEndpoint != "" {
+			log.WithField("endpoint", cfg.TracingEndpoint).Info("tracing enabled")
+		}
+	}
+
+	poolConfig, err := pgxpool.ParseConfig(cfg.PostgresDSN)
+	if err != nil {
+		log.Fatalf("Invalid PostgreSQL DSN: %v", err)
+	}
+	poolConfig.ConnConfig.Tracer = tracing.NewPGXTracer()
+
+	dbPool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
 		log.Fatalf("Unable to connect to PostgreSQL: %v", err)
 	}
@@ -91,7 +130,13 @@ func Run() {
 		log.Fatalf("create Kafka consumer: %v", err)
 	}
 
-	consumer.RegisterHandler(string(events.PaymentStatusSuccessful), paymentConsumer.HandlePaymentSuccessful)
+	consumer.RegisterHandler(
+		string(events.PaymentStatusSuccessful),
+		messaging.WithEventAttributes(
+			service.PaymentSuccessfulEventAttributes,
+			paymentConsumer.HandlePaymentSuccessful,
+		),
+	)
 	go consumer.Start(ctx)
 	log.WithField("topics", cfg.KafkaConsumerTopics).Info("Kafka payment consumer started")
 
@@ -103,6 +148,7 @@ func Run() {
 		Monitoring: delivery.MonitoringDeps{
 			Service:  "shipment-service",
 			DB:       dbPool,
+			DBStats:  dbPool,
 			Consumer: consumer,
 			Producer: producer,
 			Outbox:   poller,

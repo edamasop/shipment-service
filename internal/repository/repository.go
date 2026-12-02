@@ -11,6 +11,11 @@ import (
 
 type Shipment interface {
 	Create(ctx context.Context, shipment *model.Shipment) error
+	// CreateIfNotExists inserts the shipment and reports whether this call
+	// created it. A duplicate order_id is not an error: it returns (false, nil)
+	// and leaves the existing row untouched, so the caller can stay inside the
+	// same transaction without triggering an aborted PostgreSQL transaction.
+	CreateIfNotExists(ctx context.Context, shipment *model.Shipment) (bool, error)
 	GetByID(ctx context.Context, id int64) (*model.Shipment, error)
 	GetByIDForUpdate(ctx context.Context, id int64) (*model.Shipment, error)
 	GetByOrderID(ctx context.Context, orderID int64) (*model.Shipment, error)
