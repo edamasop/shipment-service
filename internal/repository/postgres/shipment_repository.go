@@ -95,7 +95,9 @@ func (r *ShipmentRepository) GetByID(ctx context.Context, id int64) (*model.Ship
 			created_at,
 			updated_at,
 			shipped_at,
-			delivered_at
+			delivered_at,
+			carrier,
+			tracking_number
 		FROM shipments
 		WHERE id=$1`,
 		id,
@@ -108,6 +110,8 @@ func (r *ShipmentRepository) GetByID(ctx context.Context, id int64) (*model.Ship
 		&shipment.UpdatedAt,
 		&shipment.ShippedAt,
 		&shipment.DeliveredAt,
+		&shipment.Carrier,
+		&shipment.TrackingNumber,
 	)
 
 	if err != nil {
@@ -133,7 +137,9 @@ func (r *ShipmentRepository) GetByIDForUpdate(ctx context.Context, id int64) (*m
 			created_at,
 			updated_at,
 			shipped_at,
-			delivered_at
+			delivered_at,
+			carrier,
+			tracking_number
 		FROM shipments
 		WHERE id=$1
 		FOR UPDATE`,
@@ -147,6 +153,8 @@ func (r *ShipmentRepository) GetByIDForUpdate(ctx context.Context, id int64) (*m
 		&shipment.UpdatedAt,
 		&shipment.ShippedAt,
 		&shipment.DeliveredAt,
+		&shipment.Carrier,
+		&shipment.TrackingNumber,
 	)
 	if err != nil {
 		return nil, err
@@ -156,11 +164,19 @@ func (r *ShipmentRepository) GetByIDForUpdate(ctx context.Context, id int64) (*m
 }
 
 func (r *ShipmentRepository) GetByOrderID(ctx context.Context, orderID int64) (*model.Shipment, error) {
+	return r.getByOrderID(ctx, orderID, false)
+}
+
+func (r *ShipmentRepository) GetByOrderIDForUpdate(ctx context.Context, orderID int64) (*model.Shipment, error) {
+	return r.getByOrderID(ctx, orderID, true)
+}
+
+func (r *ShipmentRepository) getByOrderID(ctx context.Context, orderID int64, forUpdate bool) (*model.Shipment, error) {
 	q := r.querier(ctx)
 
 	shipment := new(model.Shipment)
 
-	err := q.QueryRow(ctx, `
+	query := `
 		SELECT
 			id,
 			order_id,
@@ -169,11 +185,16 @@ func (r *ShipmentRepository) GetByOrderID(ctx context.Context, orderID int64) (*
 			created_at,
 			updated_at,
 			shipped_at,
-			delivered_at
+			delivered_at,
+			carrier,
+			tracking_number
 		FROM shipments
-		WHERE order_id=$1`,
-		orderID,
-	).Scan(
+		WHERE order_id=$1`
+	if forUpdate {
+		query += " FOR UPDATE"
+	}
+
+	err := q.QueryRow(ctx, query, orderID).Scan(
 		&shipment.ID,
 		&shipment.OrderID,
 		&shipment.CustomerID,
@@ -182,6 +203,8 @@ func (r *ShipmentRepository) GetByOrderID(ctx context.Context, orderID int64) (*
 		&shipment.UpdatedAt,
 		&shipment.ShippedAt,
 		&shipment.DeliveredAt,
+		&shipment.Carrier,
+		&shipment.TrackingNumber,
 	)
 
 	if err != nil {
@@ -202,6 +225,8 @@ func (r *ShipmentRepository) Update(ctx context.Context, shipment *model.Shipmen
 			status=$4,
 			shipped_at=$5,
 			delivered_at=$6,
+			carrier=$7,
+			tracking_number=$8,
 			updated_at=now()
 		WHERE id=$1
 		RETURNING updated_at`,
@@ -211,6 +236,8 @@ func (r *ShipmentRepository) Update(ctx context.Context, shipment *model.Shipmen
 		shipment.Status,
 		shipment.ShippedAt,
 		shipment.DeliveredAt,
+		shipment.Carrier,
+		shipment.TrackingNumber,
 	).Scan(&shipment.UpdatedAt)
 
 	return err

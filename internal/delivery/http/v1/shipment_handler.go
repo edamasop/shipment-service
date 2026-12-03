@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/edamasop/auth/auth"
 	"github.com/sirupsen/logrus"
 
 	"shipment-service/internal/schema"
@@ -34,6 +35,11 @@ func NewShipmentHandler(service ShipmentService, log *logrus.Entry) *ShipmentHan
 }
 
 func (h *ShipmentHandler) Create(w http.ResponseWriter, r *http.Request) {
+	if !auth.IsAdmin(r.Context()) {
+		writeError(w, http.StatusForbidden, "admin role required")
+		return
+	}
+
 	var dto schema.ShipmentCreate
 	if !decodeJSON(w, r, &dto) {
 		return
@@ -59,6 +65,10 @@ func (h *ShipmentHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		h.writeServiceError(w, err)
 		return
 	}
+	if !canAccessShipment(r, shipment.CustomerID) {
+		writeError(w, http.StatusNotFound, "shipment not found")
+		return
+	}
 
 	writeJSON(w, http.StatusOK, shipment)
 }
@@ -74,11 +84,20 @@ func (h *ShipmentHandler) GetByOrderID(w http.ResponseWriter, r *http.Request) {
 		h.writeServiceError(w, err)
 		return
 	}
+	if !canAccessShipment(r, shipment.CustomerID) {
+		writeError(w, http.StatusNotFound, "shipment not found")
+		return
+	}
 
 	writeJSON(w, http.StatusOK, shipment)
 }
 
 func (h *ShipmentHandler) Update(w http.ResponseWriter, r *http.Request) {
+	if !auth.IsAdmin(r.Context()) {
+		writeError(w, http.StatusForbidden, "admin role required")
+		return
+	}
+
 	id, ok := pathID(w, r, "id")
 	if !ok {
 		return
@@ -99,6 +118,11 @@ func (h *ShipmentHandler) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ShipmentHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	if !auth.IsAdmin(r.Context()) {
+		writeError(w, http.StatusForbidden, "admin role required")
+		return
+	}
+
 	id, ok := pathID(w, r, "id")
 	if !ok {
 		return
@@ -110,6 +134,15 @@ func (h *ShipmentHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func canAccessShipment(r *http.Request, customerID int64) bool {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		return false
+	}
+
+	return claims.Role == auth.RoleAdmin || claims.UserID == customerID
 }
 
 func (h *ShipmentHandler) writeServiceError(w http.ResponseWriter, err error) {

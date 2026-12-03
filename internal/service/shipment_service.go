@@ -144,6 +144,13 @@ func (s *ShipmentService) Update(ctx context.Context, id int64, dto *schema.Ship
 			current.DeliveredAt = &now
 		}
 
+		if dto.Carrier != "" {
+			current.Carrier = &dto.Carrier
+		}
+		if dto.TrackingNumber != "" {
+			current.TrackingNumber = &dto.TrackingNumber
+		}
+
 		if err := s.shipmentRepository.Update(txCtx, current); err != nil {
 			s.log.WithError(err).WithField("shipment_id", id).Error("failed to update shipment")
 			return fmt.Errorf("update shipment: %w", err)
@@ -257,6 +264,45 @@ func (s *ShipmentService) CreateFromPayment(ctx context.Context, orderID, custom
 	})
 }
 
+// CancelFromRefund cancels a shipment only while it is still pending. The row
+// lock serializes this with the carrier handover transition so a refund cannot
+// silently cancel a parcel that has already left the warehouse.
+func (s *ShipmentService) CancelFromRefund(ctx context.Context, orderID int64, causeEventID, causeEventType string) error {
+	if orderID <= 0 {
+		return fmt.Errorf("%w: order_id must be positive", ErrInvalidArgument)
+	}
+	tracing.SetOrderID(ctx, orderID)
+
+	return s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		if causeEventID != "" {
+			fresh, err := s.inboxRepository.MarkProcessed(txCtx, inboxConsumer, causeEventID, causeEventType)
+			if err != nil {
+				return fmt.Errorf("mark refund event %s processed: %w", causeEventID, err)
+			}
+			if !fresh {
+				return nil
+			}
+		}
+
+		shipment, err := s.shipmentRepository.GetByOrderIDForUpdate(txCtx, orderID)
+		if err != nil {
+			return s.getError(err, "order_id", orderID)
+		}
+		if shipment.Status == model.ShipmentStatusCancelled {
+			return nil
+		}
+		if shipment.Status != model.ShipmentStatusPending {
+			return fmt.Errorf("%w: refund cannot cancel shipment in %s", ErrInvalidStatusTransition, shipment.Status)
+		}
+
+		shipment.Status = model.ShipmentStatusCancelled
+		if err := s.shipmentRepository.Update(txCtx, shipment); err != nil {
+			return fmt.Errorf("cancel shipment for refunded order %d: %w", orderID, err)
+		}
+		return s.createOutboxEvent(txCtx, shipment, events.ShipmentUpdated, causeEventID)
+	})
+}
+
 func (s *ShipmentService) Delete(ctx context.Context, id int64) error {
 	if id <= 0 {
 		return fmt.Errorf("%w: shipment id must be positive", ErrInvalidArgument)
@@ -294,12 +340,14 @@ func (s *ShipmentService) getError(err error, field string, value int64) error {
 
 func (s *ShipmentService) createOutboxEvent(ctx context.Context, shipment *model.Shipment, eventType events.EventType, causeEventID string) error {
 	payload, err := json.Marshal(events.ShipmentPayload{
-		ID:          shipment.ID,
-		OrderID:     shipment.OrderID,
-		CustomerID:  shipment.CustomerID,
-		Status:      string(shipment.Status),
-		ShippedAt:   shipment.ShippedAt,
-		DeliveredAt: shipment.DeliveredAt,
+		ID:             shipment.ID,
+		OrderID:        shipment.OrderID,
+		CustomerID:     shipment.CustomerID,
+		Status:         string(shipment.Status),
+		ShippedAt:      shipment.ShippedAt,
+		DeliveredAt:    shipment.DeliveredAt,
+		Carrier:        shipment.Carrier,
+		TrackingNumber: shipment.TrackingNumber,
 	})
 	if err != nil {
 		return fmt.Errorf("marshal shipment event payload: %w", err)
@@ -323,14 +371,16 @@ func (s *ShipmentService) createOutboxEvent(ctx context.Context, shipment *model
 
 func shipmentResponse(shipment *model.Shipment) *schema.ShipmentResponse {
 	return &schema.ShipmentResponse{
-		ID:          shipment.ID,
-		OrderID:     shipment.OrderID,
-		CustomerID:  shipment.CustomerID,
-		Status:      shipment.Status,
-		CreatedAt:   shipment.CreatedAt,
-		UpdatedAt:   shipment.UpdatedAt,
-		ShippedAt:   shipment.ShippedAt,
-		DeliveredAt: shipment.DeliveredAt,
+		ID:             shipment.ID,
+		OrderID:        shipment.OrderID,
+		CustomerID:     shipment.CustomerID,
+		Status:         shipment.Status,
+		CreatedAt:      shipment.CreatedAt,
+		UpdatedAt:      shipment.UpdatedAt,
+		ShippedAt:      shipment.ShippedAt,
+		DeliveredAt:    shipment.DeliveredAt,
+		Carrier:        shipment.Carrier,
+		TrackingNumber: shipment.TrackingNumber,
 	}
 }
 

@@ -14,12 +14,13 @@ import (
 )
 
 type fakeShipmentService struct {
-	calls      int
-	orderID    int64
-	customerID int64
-	eventID    string
-	eventType  string
-	err        error
+	calls       int
+	refundCalls int
+	orderID     int64
+	customerID  int64
+	eventID     string
+	eventType   string
+	err         error
 }
 
 func (f *fakeShipmentService) Create(context.Context, *schema.ShipmentCreate) (*schema.ShipmentResponse, error) {
@@ -38,6 +39,13 @@ func (f *fakeShipmentService) CreateFromPayment(_ context.Context, orderID, cust
 	f.calls++
 	f.orderID = orderID
 	f.customerID = customerID
+	f.eventID = eventID
+	f.eventType = eventType
+	return f.err
+}
+func (f *fakeShipmentService) CancelFromRefund(_ context.Context, orderID int64, eventID, eventType string) error {
+	f.refundCalls++
+	f.orderID = orderID
 	f.eventID = eventID
 	f.eventType = eventType
 	return f.err
@@ -114,5 +122,24 @@ func TestHandlePaymentSuccessfulShipment(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHandlePaymentRefundedShipment(t *testing.T) {
+	fake := &fakeShipmentService{}
+	consumer := NewPaymentConsumer(fake, logrus.NewEntry(logrus.New()))
+	result := consumer.HandlePaymentRefunded(context.Background(), messaging.Event{
+		ID:   "evt-refund-9",
+		Type: string(events.PaymentStatusRefunded),
+		Data: json.RawMessage(`{"id":7,"order_id":42,"customer_id":5,"status":"refunded"}`),
+	})
+	if result.Err != nil || result.Retry {
+		t.Fatalf("refund result = %#v", result)
+	}
+	if fake.refundCalls != 1 || fake.orderID != 42 || fake.eventID != "evt-refund-9" || fake.eventType != string(events.PaymentStatusRefunded) {
+		t.Fatalf("refund event was not forwarded: %#v", fake)
+	}
+	if len(result.Attributes) != 1 || result.Attributes[0].Value != "CANCELLED" {
+		t.Fatalf("unexpected attributes: %#v", result.Attributes)
 	}
 }

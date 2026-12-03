@@ -73,3 +73,35 @@ func (c *PaymentConsumer) HandlePaymentSuccessful(
 		},
 	}
 }
+
+// PaymentRefundedEventAttributes extracts identifiers for traces and logs.
+func PaymentRefundedEventAttributes(event messaging.Event) []messaging.Attribute {
+	var payment events.PaymentPayload
+	if err := json.Unmarshal(event.Data, &payment); err != nil {
+		return nil
+	}
+	return []messaging.Attribute{
+		{Key: "order.id", Value: payment.OrderID},
+		{Key: "payment.id", Value: payment.ID},
+		{Key: "payment.status", Value: payment.Status},
+	}
+}
+
+// HandlePaymentRefunded cancels the shipment while it is still awaiting a
+// carrier. A parcel already handed to the carrier is sent to the DLQ for manual
+// handling instead of being marked as cancelled inaccurately.
+func (c *PaymentConsumer) HandlePaymentRefunded(ctx context.Context, event messaging.Event) messaging.HandlerResult {
+	var payment events.PaymentPayload
+	if err := json.Unmarshal(event.Data, &payment); err != nil {
+		return messaging.HandlerResult{Err: fmt.Errorf("decode payment.refunded payload: %w", err)}
+	}
+	ctx, cancel := context.WithTimeout(ctx, paymentEventTimeout)
+	defer cancel()
+	if err := c.shipments.CancelFromRefund(ctx, payment.OrderID, event.ID, event.Type); err != nil {
+		if errors.Is(err, ErrInvalidArgument) || errors.Is(err, ErrInvalidStatusTransition) {
+			return messaging.HandlerResult{Retry: false, Err: err}
+		}
+		return messaging.HandlerResult{Retry: true, Err: err}
+	}
+	return messaging.HandlerResult{Attributes: []messaging.Attribute{{Key: "shipment.status", Value: "CANCELLED"}}}
+}

@@ -22,12 +22,17 @@ jobs:
         with:
           repository: edamasop/messaging
           path: .deps/messaging
+      - uses: actions/checkout@v4
+        with:
+          repository: edamasop/auth
+          path: .deps/auth-service
 
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
 
-      - run: go work init . .deps/events .deps/messaging
+      - run: ln -s "$PWD/.deps/auth-service" ../auth-service
+      - run: go work init . .deps/events .deps/messaging .deps/auth-service
       - run: go test ./...
       - run: go vet ./...

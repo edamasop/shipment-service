@@ -19,6 +19,7 @@ type Shipment interface {
 	GetByID(ctx context.Context, id int64) (*model.Shipment, error)
 	GetByIDForUpdate(ctx context.Context, id int64) (*model.Shipment, error)
 	GetByOrderID(ctx context.Context, orderID int64) (*model.Shipment, error)
+	GetByOrderIDForUpdate(ctx context.Context, orderID int64) (*model.Shipment, error)
 	Update(ctx context.Context, shipment *model.Shipment) error
 	Delete(ctx context.Context, id int64) error
 }

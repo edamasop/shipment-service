@@ -29,6 +29,7 @@ func (f *fakeInbox) MarkProcessed(context.Context, string, string, string) (bool
 type fakeShipmentRepository struct {
 	createCalls int
 	created     *model.Shipment
+	byOrder     *model.Shipment
 	err         error
 }
 
@@ -51,11 +52,30 @@ func (f *fakeShipmentRepository) GetByIDForUpdate(context.Context, int64) (*mode
 func (f *fakeShipmentRepository) GetByOrderID(context.Context, int64) (*model.Shipment, error) {
 	return nil, nil
 }
+func (f *fakeShipmentRepository) GetByOrderIDForUpdate(context.Context, int64) (*model.Shipment, error) {
+	return f.byOrder, nil
+}
 func (f *fakeShipmentRepository) Update(context.Context, *model.Shipment) error { return nil }
 func (f *fakeShipmentRepository) Delete(context.Context, int64) error           { return nil }
 
 type fakeOutbox struct {
 	events []*model.OutboxEvent
+}
+
+func TestCancelFromRefundInbox(t *testing.T) {
+	repo := &fakeShipmentRepository{byOrder: &model.Shipment{ID: 15, OrderID: 42, CustomerID: 7, Status: model.ShipmentStatusPending}}
+	outbox := &fakeOutbox{}
+	service := NewShipmentService(repo, outbox, &fakeInbox{fresh: true}, fakeTxManager{}, logrus.NewEntry(logrus.New()))
+
+	if err := service.CancelFromRefund(context.Background(), 42, "evt-refund", "payment.refunded"); err != nil {
+		t.Fatalf("CancelFromRefund error: %v", err)
+	}
+	if repo.byOrder.Status != model.ShipmentStatusCancelled {
+		t.Fatalf("shipment status = %s, want %s", repo.byOrder.Status, model.ShipmentStatusCancelled)
+	}
+	if len(outbox.events) != 1 || outbox.events[0].CausationID != "evt-refund" {
+		t.Fatalf("refund cancellation event not written: %#v", outbox.events)
+	}
 }
 
 func (f *fakeOutbox) Create(_ context.Context, event *model.OutboxEvent) error {

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/edamasop/auth/auth"
 	"github.com/edamasop/events"
 	"github.com/edamasop/messaging"
 	lokilog "github.com/edamasop/messaging/logging"
@@ -137,14 +138,24 @@ func Run() {
 			paymentConsumer.HandlePaymentSuccessful,
 		),
 	)
+	consumer.RegisterHandler(
+		string(events.PaymentStatusRefunded),
+		messaging.WithEventAttributes(
+			service.PaymentRefundedEventAttributes,
+			paymentConsumer.HandlePaymentRefunded,
+		),
+	)
 	go consumer.Start(ctx)
 	log.WithField("topics", cfg.KafkaConsumerTopics).Info("Kafka payment consumer started")
 
 	poller := service.NewOutboxPoller(repos.Outbox, producer, entry)
 	poller.Start(ctx)
 
+	authManager := auth.NewManager(cfg.AuthJWTSecret, 24*time.Hour)
+
 	handlerChain := delivery.NewRouter(delivery.NewHandlers(services, entry), delivery.Options{
 		AllowedOrigins: cfg.AllowedOrigins,
+		Auth:           authManager,
 		Monitoring: delivery.MonitoringDeps{
 			Service:  "shipment-service",
 			DB:       dbPool,

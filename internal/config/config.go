@@ -32,6 +32,9 @@ type Config struct {
 	// LokiURL is the Loki base URL; empty disables log shipping.
 	LokiURL string
 
+	// AuthJWTSecret verifies bearer tokens issued by auth-service.
+	AuthJWTSecret string
+
 	// PostgreSQL Configuration
 	PostgresDSN string // Full connection string: postgres://user:pass@host:5432/dbname
 }
@@ -95,6 +98,9 @@ func (c *Config) Validate() error {
 	if c.Port == "" {
 		problems = append(problems, "PORT is required")
 	}
+	if strings.TrimSpace(c.AuthJWTSecret) == "" {
+		problems = append(problems, "AUTH_JWT_SECRET is required")
+	}
 
 	if len(problems) > 0 {
 		return fmt.Errorf("invalid configuration: %s", strings.Join(problems, "; "))
@@ -135,5 +141,6 @@ func Load() *Config {
 
 		TracingEndpoint: getEnv("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
 		LokiURL:         getEnv("LOKI_URL", ""),
+		AuthJWTSecret:   getEnv("AUTH_JWT_SECRET", "dev-jwt-secret-change-me"),
 	}
 }
