@@ -1,0 +1,33 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The services consume the sibling workspace modules directly: the
+      # versions published in go.mod predate the observability and inbox
+      # changes, so CI builds them from the same commit graph.
+      - uses: actions/checkout@v4
+        with:
+          repository: edamasop/events
+          path: .deps/events
+      - uses: actions/checkout@v4
+        with:
+          repository: edamasop/messaging
+          path: .deps/messaging
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - run: go work init . .deps/events .deps/messaging
+      - run: go test ./...
+      - run: go vet ./...
