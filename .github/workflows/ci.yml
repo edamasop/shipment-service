@@ -24,6 +24,10 @@ jobs:
           path: .deps/messaging
       - uses: actions/checkout@v4
         with:
+          repository: edamasop/observability
+          path: .deps/observability
+      - uses: actions/checkout@v4
+        with:
           repository: edamasop/auth
           path: .deps/auth-service
 
@@ -33,6 +37,7 @@ jobs:
           cache: true
 
       - run: ln -s "$PWD/.deps/auth-service" ../auth-service
-      - run: go work init . .deps/events .deps/messaging .deps/auth-service
+      - run: ln -s "$PWD/.deps/observability" ../observability
+      - run: go work init . .deps/events .deps/messaging .deps/observability .deps/auth-service
       - run: go test ./...
       - run: go vet ./...

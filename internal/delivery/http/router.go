@@ -4,7 +4,7 @@ import (
 	stdhttp "net/http"
 
 	"github.com/edamasop/auth/auth"
-	"github.com/edamasop/messaging/tracing"
+	"github.com/edamasop/observability/tracing"
 
 	"shipment-service/internal/delivery/http/v1"
 )

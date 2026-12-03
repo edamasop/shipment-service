@@ -6,6 +6,7 @@ require (
 	github.com/edamasop/auth v0.0.0
 	github.com/edamasop/events v0.0.0-20260808155640-5daae380ac89
 	github.com/edamasop/messaging v0.0.0-20260725181826-8ff0ed2e25db
+	github.com/edamasop/observability v0.0.0-20261203033606-64f5427ae633
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/joho/godotenv v1.5.1
 	github.com/sirupsen/logrus v1.9.4
@@ -25,3 +26,5 @@ require (
 )
 
 replace github.com/edamasop/auth => ../auth-service
+
+replace github.com/edamasop/observability => ../observability

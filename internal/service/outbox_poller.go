@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/edamasop/messaging"
-	"github.com/edamasop/messaging/tracing"
+	"github.com/edamasop/observability/tracing"
 	"github.com/sirupsen/logrus"
 
 	"shipment-service/internal/repository"
