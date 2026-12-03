@@ -38,6 +38,8 @@ jobs:
 
       - run: ln -s "$PWD/.deps/auth-service" ../auth-service
       - run: ln -s "$PWD/.deps/observability" ../observability
-      - run: go work init . .deps/events .deps/messaging .deps/observability .deps/auth-service
+      # auth and observability use sibling replace directives; adding them to
+      # this workspace would create conflicting replacements.
+      - run: go work init . .deps/events .deps/messaging
       - run: go test ./...
       - run: go vet ./...
