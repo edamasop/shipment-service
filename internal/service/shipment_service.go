@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/edamasop/events"
+	"github.com/edamasop/messaging"
 	"github.com/edamasop/messaging/tracing"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -18,9 +20,12 @@ import (
 	"shipment-service/internal/schema"
 )
 
+const inboxConsumer = "shipment-service"
+
 type ShipmentService struct {
 	shipmentRepository repository.Shipment
 	outboxRepository   repository.Outbox
+	inboxRepository    repository.Inbox
 	txManager          repository.TxManager
 	log                *logrus.Entry
 	now                func() time.Time
@@ -29,12 +34,14 @@ type ShipmentService struct {
 func NewShipmentService(
 	shipmentRepository repository.Shipment,
 	outboxRepository repository.Outbox,
+	inboxRepository repository.Inbox,
 	txManager repository.TxManager,
 	log *logrus.Entry,
 ) *ShipmentService {
 	return &ShipmentService{
 		shipmentRepository: shipmentRepository,
 		outboxRepository:   outboxRepository,
+		inboxRepository:    inboxRepository,
 		txManager:          txManager,
 		log:                log.WithField("service", "shipment_service"),
 		now:                time.Now,
@@ -63,7 +70,7 @@ func (s *ShipmentService) Create(ctx context.Context, dto *schema.ShipmentCreate
 			return fmt.Errorf("create shipment: %w", err)
 		}
 
-		if err := s.createOutboxEvent(txCtx, shipment, events.ShipmentCreated); err != nil {
+		if err := s.createOutboxEvent(txCtx, shipment, events.ShipmentCreated, ""); err != nil {
 			s.log.WithError(err).WithField("shipment_id", shipment.ID).Error("failed to create shipment outbox event")
 			return err
 		}
@@ -142,7 +149,7 @@ func (s *ShipmentService) Update(ctx context.Context, id int64, dto *schema.Ship
 			return fmt.Errorf("update shipment: %w", err)
 		}
 
-		if err := s.createOutboxEvent(txCtx, current, events.ShipmentUpdated); err != nil {
+		if err := s.createOutboxEvent(txCtx, current, events.ShipmentUpdated, ""); err != nil {
 			s.log.WithError(err).WithField("shipment_id", id).Error("failed to create shipment outbox event")
 			return err
 		}
@@ -165,7 +172,7 @@ func (s *ShipmentService) Update(ctx context.Context, id int64, dto *schema.Ship
 //
 // The method is idempotent because Kafka can deliver payment events more than
 // once. Only the first delivery creates a row and an outbox event.
-func (s *ShipmentService) CreateFromPayment(ctx context.Context, orderID, customerID int64) error {
+func (s *ShipmentService) CreateFromPayment(ctx context.Context, orderID, customerID int64, causeEventID, causeEventType string) error {
 	if orderID <= 0 || customerID <= 0 {
 		return fmt.Errorf(
 			"%w: order_id and customer_id must be positive",
@@ -174,6 +181,17 @@ func (s *ShipmentService) CreateFromPayment(ctx context.Context, orderID, custom
 	}
 
 	return s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		if causeEventID != "" {
+			fresh, err := s.inboxRepository.MarkProcessed(txCtx, inboxConsumer, causeEventID, causeEventType)
+			if err != nil {
+				return fmt.Errorf("mark event %s processed: %w", causeEventID, err)
+			}
+			if !fresh {
+				s.log.WithField("event_id", causeEventID).Debug("duplicate event ignored by inbox")
+				return nil
+			}
+		}
+
 		shipment := &model.Shipment{
 			OrderID:    orderID,
 			CustomerID: customerID,
@@ -220,6 +238,7 @@ func (s *ShipmentService) CreateFromPayment(ctx context.Context, orderID, custom
 			txCtx,
 			shipment,
 			events.ShipmentUpdated,
+			causeEventID,
 		); err != nil {
 			s.log.WithError(err).
 				WithField("shipment_id", shipment.ID).
@@ -254,7 +273,7 @@ func (s *ShipmentService) Delete(ctx context.Context, id int64) error {
 			return fmt.Errorf("delete shipment: %w", err)
 		}
 
-		if err := s.createOutboxEvent(txCtx, shipment, events.ShipmentDeleted); err != nil {
+		if err := s.createOutboxEvent(txCtx, shipment, events.ShipmentDeleted, ""); err != nil {
 			s.log.WithError(err).WithField("shipment_id", id).Error("failed to create shipment outbox event")
 			return err
 		}
@@ -273,7 +292,7 @@ func (s *ShipmentService) getError(err error, field string, value int64) error {
 	return fmt.Errorf("get shipment: %w", err)
 }
 
-func (s *ShipmentService) createOutboxEvent(ctx context.Context, shipment *model.Shipment, eventType events.EventType) error {
+func (s *ShipmentService) createOutboxEvent(ctx context.Context, shipment *model.Shipment, eventType events.EventType, causeEventID string) error {
 	payload, err := json.Marshal(events.ShipmentPayload{
 		ID:          shipment.ID,
 		OrderID:     shipment.OrderID,
@@ -287,11 +306,14 @@ func (s *ShipmentService) createOutboxEvent(ctx context.Context, shipment *model
 	}
 
 	if err := s.outboxRepository.Create(ctx, &model.OutboxEvent{
-		OrderID:     shipment.OrderID,
-		CustomerID:  shipment.CustomerID,
-		EventType:   string(eventType),
-		Payload:     payload,
-		TraceParent: tracing.TraceParent(ctx),
+		OrderID:       shipment.OrderID,
+		CustomerID:    shipment.CustomerID,
+		EventType:     string(eventType),
+		Payload:       payload,
+		TraceParent:   tracing.TraceParent(ctx),
+		EventID:       messaging.NewEventID(),
+		CorrelationID: "order-" + strconv.FormatInt(shipment.OrderID, 10),
+		CausationID:   causeEventID,
 	}); err != nil {
 		return fmt.Errorf("create shipment outbox event: %w", err)
 	}

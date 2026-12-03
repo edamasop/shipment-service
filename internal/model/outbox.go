@@ -14,7 +14,13 @@ type OutboxEvent struct {
 	Payload    []byte `json:"payload"`
 	// TraceParent is the W3C traceparent of the transaction that produced the
 	// event. The outbox poller restores it before publishing to Kafka.
-	TraceParent string     `json:"trace_parent"`
+	TraceParent string `json:"trace_parent"`
+	// EventID is the stable identity used by consumer inboxes.
+	EventID string `json:"event_id"`
+	// CorrelationID groups events of one business process (order-42).
+	CorrelationID string `json:"correlation_id"`
+	// CausationID is the event that caused this one, when applicable.
+	CausationID string     `json:"causation_id"`
 	CreatedAt   time.Time  `json:"created_at"`
 	ProcessedAt *time.Time `json:"processed_at,omitempty"`
 	Published   bool       `json:"published"`

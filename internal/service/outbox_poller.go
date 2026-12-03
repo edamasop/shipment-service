@@ -118,11 +118,23 @@ func (p *OutboxPoller) publishBatch(ctx context.Context) error {
 		// Publish the stored JSON payload, not the outbox row: the row would be
 		// encoded with Go field names (and the real payload base64-encoded).
 		// Keying by order id keeps all events of one order on one partition.
-		err := p.producer.ProduceKey(
+		eventID := event.EventID
+		if eventID == "" {
+			eventID = messaging.NewEventID()
+		}
+
+		err := p.producer.ProduceEvent(
 			publishCtx,
 			strconv.FormatInt(event.OrderID, 10),
-			event.EventType,
-			event.Payload,
+			messaging.Event{
+				ID:            eventID,
+				Type:          event.EventType,
+				Version:       1,
+				OccurredAt:    event.CreatedAt,
+				CorrelationID: event.CorrelationID,
+				CausationID:   event.CausationID,
+				Data:          event.Payload,
+			},
 		)
 		cancel()
 		if err != nil {
