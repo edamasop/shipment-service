@@ -1,0 +1,126 @@
+---
+openapi: 3.0.3
+info:
+  title: Shipment Service API
+  version: 1.0.0
+  description: Read shipment tracking and update delivery state. Shipment mutations
+    require the admin role.
+servers:
+- url: http://localhost:8081
+  description: shipment-service
+security:
+- bearerAuth: []
+tags:
+- name: shipments
+paths:
+  "/v1/shipments/order/{orderID}":
+    get:
+      tags:
+      - shipments
+      summary: Shipment for an owned order
+      parameters:
+      - name: orderID
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Shipment
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Shipment"
+        '404':
+          description: Not found or not owned by the caller
+  "/v1/shipments/{id}":
+    get:
+      tags:
+      - shipments
+      summary: Get an owned shipment
+      parameters:
+      - "$ref": "#/components/parameters/ShipmentID"
+      responses:
+        '200':
+          description: Shipment
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Shipment"
+    patch:
+      tags:
+      - shipments
+      summary: Move a shipment to SHIPPING or DELIVERED (admin only)
+      parameters:
+      - "$ref": "#/components/parameters/ShipmentID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - status
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - SHIPPING
+                  - DELIVERED
+                carrier:
+                  type: string
+                tracking_number:
+                  type: string
+      responses:
+        '200':
+          description: Updated shipment
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Shipment"
+        '403':
+          description: Admin role required
+        '409':
+          description: Invalid state transition
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    ShipmentID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+  schemas:
+    Shipment:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        order_id:
+          type: integer
+          format: int64
+        customer_id:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum:
+          - PENDING
+          - SHIPPING
+          - DELIVERED
+          - FAILED
+          - CANCELLED
+        carrier:
+          type: string
+          nullable: true
+        tracking_number:
+          type: string
+          nullable: true
