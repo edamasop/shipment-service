@@ -27,7 +27,6 @@ func NewRouter(handlers *Handlers, opts Options) stdhttp.Handler {
 	// carries a request id, and every request is logged and counted.
 	handler := chain(
 		mux,
-		withRoutePattern(mux),
 		withRecovery(opts.Monitoring.Log),
 		withRequestID,
 		withCORS(opts.AllowedOrigins),
@@ -37,6 +36,9 @@ func NewRouter(handlers *Handlers, opts Options) stdhttp.Handler {
 	if opts.Auth != nil {
 		handler = opts.Auth.Middleware(isPublicPath, handler)
 	}
+	// Resolve the route before auth can reject a request. This makes the route
+	// available to both access logs and the outer tracing middleware on 401s.
+	handler = withRoutePattern(mux)(handler)
 
 	return tracing.HTTPMiddleware("shipment-service", handler)
 }
