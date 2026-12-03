@@ -27,9 +27,9 @@ func NewPaymentConsumer(shipments Shipment, log *logrus.Entry) *PaymentConsumer 
 }
 
 // PaymentSuccessfulEventAttributes extracts the business ids from the event.
-func PaymentSuccessfulEventAttributes(data json.RawMessage) []messaging.Attribute {
+func PaymentSuccessfulEventAttributes(event messaging.Event) []messaging.Attribute {
 	var payment events.PaymentPayload
-	if err := json.Unmarshal(data, &payment); err != nil {
+	if err := json.Unmarshal(event.Data, &payment); err != nil {
 		return nil
 	}
 
@@ -44,10 +44,10 @@ func PaymentSuccessfulEventAttributes(data json.RawMessage) []messaging.Attribut
 // should retry the message.
 func (c *PaymentConsumer) HandlePaymentSuccessful(
 	ctx context.Context,
-	data json.RawMessage,
+	event messaging.Event,
 ) messaging.HandlerResult {
 	var payment events.PaymentPayload
-	if err := json.Unmarshal(data, &payment); err != nil {
+	if err := json.Unmarshal(event.Data, &payment); err != nil {
 		c.log.WithError(err).Warn("invalid payment.successful payload")
 		return messaging.HandlerResult{Err: fmt.Errorf("decode payment.successful payload: %w", err)}
 	}
@@ -55,7 +55,7 @@ func (c *PaymentConsumer) HandlePaymentSuccessful(
 	ctx, cancel := context.WithTimeout(ctx, paymentEventTimeout)
 	defer cancel()
 
-	if err := c.shipments.CreateFromPayment(ctx, payment.OrderID, payment.CustomerID); err != nil {
+	if err := c.shipments.CreateFromPayment(ctx, payment.OrderID, payment.CustomerID, event.ID, event.Type); err != nil {
 		if errors.Is(err, ErrInvalidArgument) || errors.Is(err, ErrInvalidStatusTransition) {
 			c.log.WithError(err).WithField("order_id", payment.OrderID).Error("payment event cannot create shipment")
 			return messaging.HandlerResult{Retry: false, Err: err}

@@ -23,6 +23,10 @@ type Shipment interface {
 	Delete(ctx context.Context, id int64) error
 }
 
+type Inbox interface {
+	MarkProcessed(ctx context.Context, consumer, eventID, eventType string) (bool, error)
+}
+
 type Outbox interface {
 	Create(ctx context.Context, event *model.OutboxEvent) error
 	GetByID(ctx context.Context, id int64) (*model.OutboxEvent, error)
@@ -40,6 +44,7 @@ type Repository struct {
 	Shipment  Shipment
 	Outbox    Outbox
 	TxManager TxManager
+	Inbox     Inbox
 }
 
 func NewRepository(db *pgxpool.Pool) *Repository {
@@ -47,5 +52,6 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 		postgres.NewShipmentRepository(db),
 		postgres.NewOutboxRepository(db),
 		postgres.NewTxManager(db),
+		postgres.NewInboxRepository(db),
 	}
 }

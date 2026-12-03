@@ -13,7 +13,7 @@ import (
 // outboxColumns is the single source of truth for column order. It must
 // match the order in which outboxFields() writes into model.OutboxEvent.
 const outboxColumns = `id, order_id, customer_id, event_type, payload, created_at,
-	processed_at, published, locked_until, attempts, parked, last_error, trace_parent`
+	processed_at, published, locked_until, attempts, parked, last_error, trace_parent, event_id, correlation_id, causation_id`
 
 // outboxColumnsAliased is the same column list, prefixed for contexts where
 // the table has an alias (e.g. the "outbox" alias in ClaimUnpublished's
@@ -22,7 +22,7 @@ const outboxColumns = `id, order_id, customer_id, event_type, payload, created_a
 // other, or this guarantee is exactly as broken as no constant at all.
 const outboxColumnsAliased = `outbox.id, outbox.order_id, outbox.customer_id, outbox.event_type,
 	outbox.payload, outbox.created_at, outbox.processed_at, outbox.published,
-	outbox.locked_until, outbox.attempts, outbox.parked, outbox.last_error, outbox.trace_parent`
+	outbox.locked_until, outbox.attempts, outbox.parked, outbox.last_error, outbox.trace_parent, outbox.event_id, outbox.correlation_id, outbox.causation_id`
 
 const outboxSelect = `SELECT ` + outboxColumns + ` FROM shipment_outbox`
 
@@ -43,10 +43,11 @@ func (r *OutboxRepository) querier(ctx context.Context) Querier {
 
 func (r *OutboxRepository) Create(ctx context.Context, event *model.OutboxEvent) error {
 	return r.querier(ctx).QueryRow(ctx, `
-		INSERT INTO shipment_outbox (order_id, customer_id, event_type, payload, trace_parent)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO shipment_outbox (order_id, customer_id, event_type, payload, trace_parent, event_id, correlation_id, causation_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, created_at, processed_at, published, locked_until, attempts, parked, last_error`,
 		event.OrderID, event.CustomerID, event.EventType, event.Payload, event.TraceParent,
+		event.EventID, event.CorrelationID, event.CausationID,
 	).Scan(
 		&event.ID,
 		&event.CreatedAt,
@@ -172,6 +173,7 @@ func outboxFields(event *model.OutboxEvent) []any {
 		&event.ID, &event.OrderID, &event.CustomerID, &event.EventType, &event.Payload,
 		&event.CreatedAt, &event.ProcessedAt, &event.Published, &event.LockedUntil,
 		&event.Attempts, &event.Parked, &event.LastError, &event.TraceParent,
+		&event.EventID, &event.CorrelationID, &event.CausationID,
 	}
 }
 
